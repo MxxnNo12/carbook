@@ -163,7 +163,7 @@ function errText(e) {
  * ------------------------------------------------------------------- */
 const state = {
   pin: '', cars: [], logs: [], renewals: [], carId: '', tab: 'home',
-  filter: 'all', bookPage: null, expScope: 'car', expYear: String(new Date().getFullYear())
+  filter: 'all', bookPage: null, bookView: 'record', expScope: 'car', expYear: String(new Date().getFullYear())
 };
 
 async function api(action, payload) {
@@ -261,6 +261,18 @@ function emptyView() {
   return '<div class="empty"><p>ยังไม่มีรถในสมุด</p><button class="btn primary" data-act="add-car">เพิ่มรถคันแรก</button></div>';
 }
 
+function coverHtml(c) {
+  const digits = String(Math.max(0, Math.round(Number(c.odo) || 0))).padStart(6, '0').split('');
+  return '<div class="cover"><div class="cover-top"><span>สมุดบันทึกการดูแลรถ</span>' +
+    '<button class="btn small ghost" data-act="edit-car" data-id="' + esc(c.id) + '">แก้ไข</button></div>' +
+    '<h2>' + esc(c.name) + '</h2>' +
+    (c.plate ? '<div class="plate">' + esc(c.plate) + '</div>' : '') +
+    (c.model ? '<div class="cover-model">' + esc(c.model) + '</div>' : '') +
+    '<div class="odo-row"><div class="odo-cells" role="img" aria-label="เลขไมล์ ' + num(c.odo) + ' กิโลเมตร">' +
+    digits.map(function (d) { return '<span>' + d + '</span>'; }).join('') + '</div><span class="odo-unit">กม.</span></div>' +
+    '<button class="btn small ghost" data-act="odo">อัปเดตเลขไมล์</button></div>';
+}
+
 function viewHome() {
   const c = curCar();
   const nr = nextRoundInfo();
@@ -280,11 +292,7 @@ function viewHome() {
   }).join('');
   const recent = carLogs().slice(0, 3).map(logCard).join('') || '<p class="muted">ยังไม่มีบันทึก กดปุ่ม ＋ เพื่อเริ่มบันทึก</p>';
   return '' +
-    '<div class="card"><div class="card-h"><div><h3>' + esc(c.name) + '</h3><div class="car-meta">' +
-    esc([c.plate, c.model].filter(Boolean).join(' · ')) + '</div></div>' +
-    '<button class="btn small" data-act="edit-car" data-id="' + esc(c.id) + '">แก้ไข</button></div>' +
-    '<div class="odo">' + num(c.odo) + ' <small>กม.</small></div>' +
-    '<button class="btn small" data-act="odo">อัปเดตเลขไมล์</button></div>' +
+    coverHtml(c) +
 
     '<div class="card"><div class="card-h"><h3>เช็กระยะครั้งถัดไป</h3>' + badge(nr.status) + '</div>' +
     '<div><b>' + num(nr.next) + ' กม.</b> ' + (nr.rem < 0 ? '<span class="muted">(เลยมา ' + num(-nr.rem) + ' กม.)</span>' : '<span class="muted">(อีก ' + num(nr.rem) + ' กม.)</span>') + '</div>' +
@@ -304,7 +312,7 @@ function logCard(l) {
   if (l.parts) rows.push(['อะไหล่', l.parts]);
   if (changed.length) rows.push(['เปลี่ยน', changed.join(', ')]);
   if (l.symptom) rows.push(['ปัญหา', l.symptom]);
-  if (l.shop) rows.push(['ร้าน/ศูนย์', l.shop]);
+  if (l.shop || l.phone) rows.push(['ร้าน/ศูนย์', [l.shop, l.phone].filter(Boolean).join(' · ')]);
   if (l.mechanic) rows.push(['ช่าง', l.mechanic]);
   if (l.jobNo) rows.push(['ใบสั่งซ่อม', l.jobNo]);
   if (l.note) rows.push(['หมายเหตุ', l.note]);
@@ -328,7 +336,14 @@ function viewHistory() {
   return chips + (list.map(logCard).join('') || '<div class="empty">ไม่มีบันทึกในหมวดนี้</div>');
 }
 
-function viewBook() {
+function yearOf(km) { return Math.ceil(km / 12000); }
+
+function changedNames(l) {
+  return Object.keys(l.items || {}).filter(function (k) { return l.items[k] === 'R' && ITEM[k]; })
+    .map(function (k) { return ITEM[k].name; }).join(', ');
+}
+
+function bookData() {
   const c = curCar();
   const odo = Number(c.odo) || 0;
   if (state.bookPage == null) state.bookPage = Math.floor(idxOfOdo(odo) / 7);
@@ -339,42 +354,79 @@ function viewBook() {
   carLogs().forEach(function (l) {
     if (l.type === 'round' && Number(l.round) > 0 && !byRound[Number(l.round)]) byRound[Number(l.round)] = l;
   });
-  const head = '<tr><th class="name">รายการ</th>' + kms.map(function (km) {
-    return '<th class="km' + (byRound[km] ? ' has' : '') + '" data-act="round" data-km="' + km + '">' + num(km) + '<br><small>กม.</small></th>';
-  }).join('') + '<th>ประจำปี</th></tr>';
+  return { page: page, kms: kms, byRound: byRound };
+}
+
+function bookTop(page) {
+  const c = curCar();
+  return '<div class="seg">' + [['record', 'สมุดตรวจเช็ก'], ['plan', 'ตารางบำรุงรักษา']].map(function (v) {
+    return '<button class="' + (state.bookView === v[0] ? 'on' : '') + '" data-act="book-view" data-v="' + v[0] + '">' + v[1] + '</button>';
+  }).join('') + '</div>' +
+    '<div class="book-nav"><button class="btn small" data-act="book-prev"' + (page <= 0 ? ' disabled' : '') + '>◀ ก่อนหน้า</button>' +
+    '<b>' + esc(c.name) + '</b><button class="btn small" data-act="book-next">ถัดไป ▶</button></div>';
+}
+
+function bookRecord(d) {
+  const years = [];
+  d.kms.forEach(function (km) {
+    const y = yearOf(km);
+    const last = years[years.length - 1];
+    if (last && last.y === y) last.n++; else years.push({ y: y, n: 1 });
+  });
+  const head1 = '<tr><th class="lab">รายการตรวจเช็กรถตามกำหนด</th>' + years.map(function (g) {
+    return '<th colspan="' + g.n + '">ปีที่ ' + g.y + '</th>';
+  }).join('') + '</tr>';
+  const head2 = '<tr><th class="lab">ระยะการบำรุงรักษา</th>' + d.kms.map(function (km) {
+    return '<th class="km' + (d.byRound[km] ? ' has' : '') + '" data-act="round" data-km="' + km + '">' + num(km) + ' กม.</th>';
+  }).join('') + '</tr>';
+  function row(label, fn, cls) {
+    return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><th class="lab">' + label + '</th>' + d.kms.map(function (km) {
+      const lg = d.byRound[km];
+      const v = lg ? fn(lg) : '';
+      return '<td class="hw" data-act="round" data-km="' + km + '">' + (v ? '<span class="pen">' + esc(v) + '</span>' : '') + '</td>';
+    }).join('') + '</tr>';
+  }
+  const body =
+    row('ระยะทางที่ใช้งานของรถ (กม.)', function (l) { return num(l.odo); }) +
+    row('วันที่รับบริการ', function (l) { return fmtD(l.date); }) +
+    row('เลขที่ใบสั่งซ่อม', function (l) { return l.jobNo || ''; }) +
+    row('ชื่อศูนย์บริการ', function (l) { return l.shop || ''; }) +
+    row('เลขโทรศัพท์', function (l) { return l.phone || ''; }) +
+    row('1. ปัญหาของรถ', function (l) { return l.symptom || ''; }, 'tall') +
+    row('2. รายการอะไหล่สำคัญที่เปลี่ยน', function (l) { return l.parts || changedNames(l); }, 'tall') +
+    row('ชื่อช่างผู้ให้บริการ', function (l) { return l.mechanic || ''; });
+  return '<div class="bpage"><div class="bp-scroll"><table class="bk"><thead>' + head1 + head2 + '</thead><tbody>' + body + '</tbody></table></div>' +
+    '<div class="bp-note"><b>หมายเหตุ :</b> รายการตรวจเช็กของแต่ละช่วงระยะทางให้ดูที่ตารางบำรุงรักษา แตะช่องใดก็ได้ในคอลัมน์ เพื่อบันทึกหรือแก้ไขของระยะนั้น</div>' +
+    '<div class="bp-no">หน้า ' + (d.page + 1) + '</div></div>';
+}
+
+function bookPlan(d) {
+  const head1 = '<tr><th class="lab" rowspan="2">รายการ</th><th rowspan="2">ก่อนขี่</th><th colspan="7">ระยะทางที่อ่านได้บนเรือนไมล์ (กม.)</th>' +
+    '<th rowspan="2">ประจำปี</th><th rowspan="2">เปลี่ยนตามเวลา</th></tr>';
+  const head2 = '<tr>' + d.kms.map(function (km) {
+    return '<th class="km' + (d.byRound[km] ? ' has' : '') + '" data-act="round" data-km="' + km + '">' + num(km) + '</th>';
+  }).join('') + '</tr>';
   const rows = SCHEDULE.map(function (it) {
-    const label = esc(it.name) + (it.pre ? ' •' : '') + (it.years ? '<br><small>ทุก ' + it.years + ' ปี</small>' : '');
-    const cells = kms.map(function (km) {
+    const cells = d.kms.map(function (km) {
       const m = it.marks[colOf(km)];
-      const lg = byRound[km];
-      const d = lg && lg.items ? lg.items[it.id] : '';
-      if (d) return '<td><span class="mk done m-' + d + '" title="' + esc(fmtD(lg.date)) + '">' + d + '</span></td>';
-      if (m) return '<td><span class="mk m-' + m + (lg ? ' skip' : '') + '">' + m + '</span></td>';
+      const lg = d.byRound[km];
+      const done = lg && lg.items ? lg.items[it.id] : '';
+      if (done) return '<td><span class="ring">' + done + '</span></td>';
+      if (m) return '<td><span class="pl' + (lg ? ' skip' : '') + '">' + m + '</span></td>';
       return '<td></td>';
     }).join('');
-    return '<tr><th class="name">' + label + '</th>' + cells + '<td>' + (it.annual ? '<span class="mk m-' + it.annual + '">' + it.annual + '</span>' : '') + '</td></tr>';
+    return '<tr><th class="lab">' + esc(it.name) + '</th><td>' + (it.pre ? '<span class="pl">I</span>' : '') + '</td>' + cells +
+      '<td>' + (it.annual ? '<span class="pl">' + it.annual + '</span>' : '') + '</td><td>' + (it.years ? it.years + ' ปี' : '') + '</td></tr>';
   }).join('');
-  function foot(label, fn, first) {
-    return '<tr' + (first ? ' class="sep"' : '') + '><th class="name">' + label + '</th>' + kms.map(function (km) {
-      const lg = byRound[km];
-      return '<td class="ink">' + (lg ? esc(fn(lg)) : '') + '</td>';
-    }).join('') + '<td></td></tr>';
-  }
-  const footer =
-    foot('วันที่รับบริการ', function (l) { return fmtD(l.date); }, true) +
-    foot('ระยะทางที่ใช้งาน (กม.)', function (l) { return num(l.odo); }) +
-    foot('เลขที่ใบสั่งซ่อม', function (l) { return l.jobNo || ''; }) +
-    foot('ศูนย์บริการ', function (l) { return l.shop || ''; }) +
-    foot('ปัญหาของรถ', function (l) { return l.symptom || ''; }) +
-    foot('อะไหล่ที่เปลี่ยน', function (l) { return l.parts || ''; }) +
-    foot('ช่างผู้ให้บริการ', function (l) { return l.mechanic || ''; }) +
-    foot('ค่าใช้จ่าย (บาท)', function (l) { return Number(l.cost) > 0 ? num(l.cost) : ''; });
-  return '<div class="book-nav"><button class="btn small" data-act="book-prev"' + (page <= 0 ? ' disabled' : '') + '>◀ ก่อนหน้า</button>' +
-    '<b>' + esc(c.name) + '</b><button class="btn small" data-act="book-next">ถัดไป ▶</button></div>' +
-    '<div class="book-wrap"><table class="book"><thead>' + head + '</thead><tbody>' + rows + footer + '</tbody></table></div>' +
-    '<div class="legend"><span><span class="mk">I</span> ตรวจ/ปรับ/หล่อลื่น</span><span><span class="mk m-R">R</span> เปลี่ยน</span><span><span class="mk">C</span> ทำความสะอาด</span>' +
-    '<span><span class="mk done">✓</span> ทำแล้ว</span><span>• ตรวจก่อนขับขี่ทุกครั้ง</span></div>' +
-    '<p class="muted" style="font-size:13px">แตะหัวคอลัมน์ระยะทาง เพื่อบันทึกหรือแก้ไขการเช็กของรอบนั้น เกิน 36,000 กม. วนซ้ำตามช่วงเดิม</p>';
+  return '<div class="bpage"><div class="bp-scroll"><table class="bk plan"><thead>' + head1 + head2 + '</thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="bp-note"><b>I</b> : ตรวจเช็ก ทำความสะอาด ปรับตั้ง หล่อลื่น หรือเปลี่ยนใหม่ถ้าจำเป็น &nbsp; <b>C</b> : ทำความสะอาด &nbsp; <b>R</b> : เปลี่ยน<br>' +
+    'ตัวอักษรในวงกลมสีน้ำเงิน = ทำแล้ว · เกิน 36,000 กม. วนซ้ำตามช่วงเดิม · ตารางของรถแต่ละรุ่นอาจแตกต่างกัน ให้ดูในคู่มือผู้ใช้</div>' +
+    '<div class="bp-no">หน้า ' + (d.page + 1) + '</div></div>';
+}
+
+function viewBook() {
+  const d = bookData();
+  return bookTop(d.page) + (state.bookView === 'plan' ? bookPlan(d) : bookRecord(d));
 }
 
 function expenseRows() {
@@ -549,7 +601,7 @@ function compressImage(file) {
 
 function openLogForm(src) {
   const c = curCar();
-  const l = Object.assign({ date: todayStr(), odo: c.odo || '', type: 'part', round: '', title: '', parts: '', symptom: '', shop: '', mechanic: '', jobNo: '', cost: '', receipts: [], items: {}, note: '' }, src || {});
+  const l = Object.assign({ date: todayStr(), odo: c.odo || '', type: 'part', round: '', title: '', parts: '', symptom: '', shop: '', phone: '', mechanic: '', jobNo: '', cost: '', receipts: [], items: {}, note: '' }, src || {});
   const isEdit = !!l.id;
   const typeOpts = ['round', 'part', 'repair', 'symptom', 'other'].map(function (t) {
     return '<option value="' + t + '"' + (l.type === t ? ' selected' : '') + '>' + TYPE_LABEL[t] + '</option>';
@@ -577,10 +629,11 @@ function openLogForm(src) {
     '<label class="field"><span>อะไหล่ที่เปลี่ยน</span><textarea name="parts" placeholder="เช่น น้ำมันเครื่อง 0.8 ลิตร, หัวเทียน">' + esc(l.parts) + '</textarea></label>' +
     '<label class="field"><span>ปัญหา/อาการของรถ</span><textarea name="symptom">' + esc(l.symptom) + '</textarea></label>' +
     '<div class="grid2"><label class="field"><span>ร้าน/ศูนย์บริการ</span><input name="shop" value="' + esc(l.shop) + '"></label>' +
-    '<label class="field"><span>ช่าง</span><input name="mechanic" value="' + esc(l.mechanic) + '"></label></div>' +
-    '<div class="grid2"><label class="field"><span>เลขที่ใบสั่งซ่อม</span><input name="jobNo" value="' + esc(l.jobNo) + '"></label>' +
-    '<label class="field"><span>ค่าใช้จ่าย (บาท)</span><input name="cost" type="number" inputmode="decimal" min="0" value="' + esc(l.cost) + '"></label></div>' +
-    '<label class="field"><span>หมายเหตุ</span><input name="note" value="' + esc(l.note) + '"></label>' +
+    '<label class="field"><span>เบอร์โทรศัพท์</span><input name="phone" type="tel" value="' + esc(l.phone) + '"></label></div>' +
+    '<div class="grid2"><label class="field"><span>ช่าง</span><input name="mechanic" value="' + esc(l.mechanic) + '"></label>' +
+    '<label class="field"><span>เลขที่ใบสั่งซ่อม</span><input name="jobNo" value="' + esc(l.jobNo) + '"></label></div>' +
+    '<div class="grid2"><label class="field"><span>ค่าใช้จ่าย (บาท)</span><input name="cost" type="number" inputmode="decimal" min="0" value="' + esc(l.cost) + '"></label>' +
+    '<label class="field"><span>หมายเหตุ</span><input name="note" value="' + esc(l.note) + '"></label></div>' +
     '<details id="ckBox"' + (Object.keys(l.items).length ? ' open' : '') + '><summary>รายการที่ทำตามตาราง (ติ๊กเพื่อให้ระบบเตือนรอบถัดไป)</summary><div class="ck-list">' + checklist + '</div></details>' +
     '<div class="field" style="margin-top:12px"><span>รูปใบเสร็จ</span><input id="files" type="file" accept="image/*" multiple><div class="thumbs" id="keepList"></div></div>' +
     '<button class="btn primary" type="submit" style="width:100%;margin-top:8px">บันทึก</button></form>');
@@ -633,7 +686,7 @@ function openLogForm(src) {
         carId: state.carId, date: f.get('date'), odo: Number(f.get('odo')) || 0, type: f.get('type'),
         round: f.get('type') === 'round' ? Number(f.get('round')) : '',
         title: f.get('title').trim(), parts: f.get('parts').trim(), symptom: f.get('symptom').trim(),
-        shop: f.get('shop').trim(), mechanic: f.get('mechanic').trim(), jobNo: f.get('jobNo').trim(),
+        shop: f.get('shop').trim(), phone: f.get('phone').trim(), mechanic: f.get('mechanic').trim(), jobNo: f.get('jobNo').trim(),
         cost: f.get('cost') === '' ? '' : Number(f.get('cost')), note: f.get('note').trim(), receipts: receipts, items: items
       });
       const d = await api('saveLog', { log: o });
@@ -748,6 +801,7 @@ const ACT = {
     openLogForm({ type: 'round', round: km, title: 'เช็กตามระยะ ' + num(km) + ' กม.', items: items });
   },
   filter: function (d) { state.filter = d.f; render(); },
+  'book-view': function (d) { state.bookView = d.v; render(); },
   'book-prev': function () { state.bookPage = Math.max(0, (state.bookPage || 0) - 1); render(); },
   'book-next': function () { state.bookPage = (state.bookPage || 0) + 1; render(); },
   odo: openOdoForm,
