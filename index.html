@@ -1,1 +1,54 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c8102e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="สมุดรถ">
+<title>สมุดรถ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mali:wght@400;600&family=Noto+Sans+Thai:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
 
+<section id="login" class="login">
+  <form id="loginForm" class="login-card" autocomplete="off">
+    <h1>สมุดรถ</h1>
+    <p class="sub">บันทึกประวัติการดูแลรถ</p>
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required>
+    <label class="inline"><input id="remember" type="checkbox"> จำ PIN ในเครื่องนี้</label>
+    <p id="loginErr" class="err" role="alert"></p>
+    <button class="btn primary" type="submit">เข้าสู่ระบบ</button>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <select id="carSel" data-change="car" aria-label="เลือกรถ"></select>
+    <button class="icon" data-act="reload" aria-label="โหลดข้อมูลใหม่">↻</button>
+    <button class="icon" data-act="settings" aria-label="ตั้งค่า">⚙</button>
+  </header>
+
+  <main id="view"></main>
+
+  <button class="fab" data-act="add-log" aria-label="เพิ่มบันทึก">＋</button>
+
+  <nav class="tabs" aria-label="เมนูหลัก">
+    <button data-act="tab" data-tab="home">หน้าหลัก</button>
+    <button data-act="tab" data-tab="book">สมุด</button>
+    <button data-act="tab" data-tab="history">ประวัติ</button>
+    <button data-act="tab" data-tab="expense">ค่าใช้จ่าย</button>
+    <button data-act="tab" data-tab="renew">ภาษี/พ.ร.บ.</button>
+  </nav>
+</div>
+
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
