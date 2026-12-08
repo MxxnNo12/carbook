@@ -23,14 +23,14 @@ const LOCK_SECONDS = 600;
 function setup() {
   Object.keys(SHEETS).forEach(function (n) { sheet_(n); });
   const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('PIN')) props.setProperty('PIN', '1234');
+  props.setProperty('PIN', '5340'); // รัน setup() ซ้ำ = รีเซ็ต PIN กลับเป็นค่านี้
   folder_();
   const cars = sheet_('Cars');
   if (cars.getLastRow() < 2) {
     saveRow_('Cars', clean_('Cars', { name: 'Honda Click160', odo: 0 }));
     saveRow_('Cars', clean_('Cars', { name: 'Honda Scoopy i', odo: 0 }));
   }
-  Logger.log('เสร็จแล้ว PIN เริ่มต้นคือ 1234 — เปลี่ยนได้ในหน้าตั้งค่าของเว็บ หรือแก้ Script Properties > PIN');
+  Logger.log('เสร็จแล้ว ตั้ง PIN เป็น 5340 — เปลี่ยนได้ในหน้าตั้งค่าของเว็บ');
 }
 
 /* ================= Web App ================= */
