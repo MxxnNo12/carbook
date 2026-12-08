@@ -4,7 +4,7 @@
  * สมุดรถ (CarBook) — หน้าเว็บ
  * ตั้งค่า: แก้ API_URL ให้เป็น URL ของ Web App (Apps Script) แล้วอัปขึ้น GitHub Pages
  * ===================================================================== */
-const API_URL = 'PASTE_WEB_APP_URL_HERE';
+const API_URL = 'https://script.google.com/macros/s/AKfycbwJYYZ4DKcRZNyZ0yA7R8xix2mt2CmqP9oyOPtinqL4z2BtA_0rbSlYd8T5Gu7h_p4o/exec';
 const NEAR_KM = 1000;   // ใกล้ถึงกำหนดเมื่อเหลือไม่เกิน (กม.)
 const NEAR_DAYS = 30;   // ใกล้ถึงกำหนดเมื่อเหลือไม่เกิน (วัน)
 
