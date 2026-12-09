@@ -38,17 +38,23 @@ function doGet() {
   return ContentService.createTextOutput('CarBook API OK');
 }
 
+// คำสั่งอ่านอย่างเดียว ไม่ต้องรอคิวล็อก จึงตอบเร็วและไม่ติดคิวตอนกำลังบันทึก
+const READ_ACTIONS = ['login', 'getAll', 'image'];
+
 function doPost(e) {
-  const lock = LockService.getScriptLock();
+  let lock = null;
   try {
-    lock.waitLock(20000);
     const req = JSON.parse(e.postData.contents || '{}');
     checkPin_(req.pin);
+    if (READ_ACTIONS.indexOf(req.action) < 0) {
+      lock = LockService.getScriptLock();
+      lock.waitLock(20000);
+    }
     return json_(route_(req));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   } finally {
-    try { lock.releaseLock(); } catch (x) { /* ignore */ }
+    if (lock) { try { lock.releaseLock(); } catch (x) { /* ignore */ } }
   }
 }
 

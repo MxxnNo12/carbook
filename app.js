@@ -181,8 +181,8 @@ async function api(action, payload) {
   return data;
 }
 
-async function loadAll() {
-  const d = await api('getAll');
+const CACHE_KEY = 'carbook.cache';
+function applyData(d) {
   state.cars = d.cars || [];
   state.logs = d.logs || [];
   state.renewals = d.renewals || [];
@@ -190,6 +190,21 @@ async function loadAll() {
   if (!state.cars.some(function (c) { return c.id === state.carId; })) {
     state.carId = state.cars.some(function (c) { return c.id === saved; }) ? saved : (state.cars[0] ? state.cars[0].id : '');
   }
+}
+async function loadAll() {
+  const d = await api('getAll');
+  applyData(d);
+  store.set(CACHE_KEY, JSON.stringify({ cars: d.cars || [], logs: d.logs || [], renewals: d.renewals || [] }));
+}
+function readCache() {
+  try {
+    const d = JSON.parse(store.get(CACHE_KEY) || 'null');
+    return d && Array.isArray(d.cars) && d.cars.length ? d : null;
+  } catch (e) { return null; }
+}
+function setSync(on) {
+  const b = $('[data-act="reload"]');
+  if (b) b.classList.toggle('spin', !!on);
 }
 
 /* ---------------------------------------------------------------------
@@ -280,6 +295,11 @@ function coverHtml(c) {
     '<button class="btn small ghost" data-act="odo">อัปเดตเลขไมล์</button></div>';
 }
 
+function progPct(nr) {
+  const prev = nr.next <= 1000 ? 0 : nr.next <= 6000 ? 1000 : nr.next - 6000;
+  const span = nr.next - prev;
+  return Math.round(Math.max(0, Math.min(1, (span - nr.rem) / span)) * 100);
+}
 function viewHome() {
   const c = curCar();
   const nr = nextRoundInfo();
@@ -302,6 +322,7 @@ function viewHome() {
     coverHtml(c) +
 
     '<div class="card"><div class="card-h"><h3>เช็กระยะครั้งถัดไป</h3>' + badge(nr.status) + '</div>' +
+    '<div class="prog b-' + nr.status + '"><i style="width:' + progPct(nr) + '%"></i></div>' +
     '<div><b>' + num(nr.next) + ' กม.</b> ' + (nr.rem < 0 ? '<span class="muted">(เลยมา ' + num(-nr.rem) + ' กม.)</span>' : '<span class="muted">(อีก ' + num(nr.rem) + ' กม.)</span>') + '</div>' +
     (nr.last ? '' : '<p class="muted" style="margin:4px 0 0;font-size:14px">ยังไม่เคยบันทึกเช็กตามระยะ ระบบคำนวณจากเลขไมล์ปัจจุบัน</p>') +
     (nr.missed.length ? '<p style="margin:4px 0 0;font-size:14px;color:var(--stamp)">ยังไม่ได้บันทึกรอบ ' + nr.missed.slice(0, 4).map(function (k) { return num(k); }).join(', ') + ' กม.</p>' : '') +
@@ -1015,7 +1036,9 @@ const ACT = {
   tab: function (d) { state.tab = d.tab; render(); window.scrollTo(0, 0); },
   close: closeModal,
   reload: async function () {
+    setSync(true);
     try { await loadAll(); render(); toast('โหลดข้อมูลใหม่แล้ว'); } catch (e) { toast(errText(e)); }
+    setSync(false);
   },
   settings: openSettings,
   'add-log': function () { openLogForm(); },
@@ -1094,6 +1117,7 @@ const ACT = {
   },
   logout: function () {
     store.del('carbook.pin');
+    store.del(CACHE_KEY);
     state.pin = '';
     location.reload();
   }
@@ -1156,14 +1180,40 @@ window.addEventListener('resize', function () {
   }
 });
 
+function showApp() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  render();
+}
+
 async function enter(pin, remember) {
   state.pin = pin;
   await loadAll();
   if (remember) store.set('carbook.pin', pin); else store.del('carbook.pin');
-  $('#login').classList.add('hidden');
-  $('#app').classList.remove('hidden');
-  render();
+  showApp();
   if (!state.cars.length) openCarForm(); else showDueAlert();
+}
+
+// เปิดแอปทันทีจากข้อมูลที่เก็บไว้ แล้วซิงค์ข้อมูลใหม่เบื้องหลัง
+function enterFast(pin, cache) {
+  state.pin = pin;
+  applyData(cache);
+  showApp();
+  setSync(true);
+  loadAll().then(function () {
+    render();
+    showDueAlert();
+  }).catch(function (ex) {
+    const m = (ex && ex.message) || '';
+    if (m === 'PIN_WRONG' || m === 'LOCKED') {
+      store.del('carbook.pin');
+      store.del(CACHE_KEY);
+      state.pin = '';
+      location.reload();
+    } else {
+      toast('ออฟไลน์ — กำลังแสดงข้อมูลล่าสุดที่บันทึกไว้');
+    }
+  }).then(function () { setSync(false); });
 }
 
 function initApp() {
@@ -1176,7 +1226,7 @@ function initApp() {
     e.preventDefault();
     const btn = $('button[type=submit]', e.target);
     err.textContent = '';
-    setBusy(btn, true, 'กำลังเข้าสู่ระบบ…');
+    setBusy(btn, true, 'กำลังโหลดข้อมูล…');
     try {
       await enter($('#pin').value, $('#remember').checked);
     } catch (ex) {
@@ -1185,13 +1235,22 @@ function initApp() {
     }
   });
   const saved = store.get('carbook.pin');
+  const cache = saved ? readCache() : null;
+  if (saved && cache) {
+    $('#remember').checked = true;
+    enterFast(saved, cache);
+    return;
+  }
   if (saved) {
     $('#remember').checked = true;
     enter(saved, true).catch(function (ex) {
       err.textContent = errText(ex);
       store.del('carbook.pin');
     });
+    return;
   }
+  // ปลุก Apps Script ล่วงหน้าระหว่างที่พิมพ์ PIN
+  try { fetch(API_URL, { mode: 'no-cors' }).catch(function () { /* ignore */ }); } catch (x) { /* ignore */ }
 }
 
 if (typeof document !== 'undefined') {
