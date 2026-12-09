@@ -297,3 +297,22 @@ table.bk { border-collapse: collapse; min-width: 780px; width: 100%; font-size: 
   .sheet { border: 1px solid var(--line); border-top: 6px solid var(--stamp); }
 }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+/* ---------- ตัวกรองปี + พับหน้าขวา ---------- */
+.year-chips { align-items: center; margin-top: -6px; }
+.year-chips .muted { flex: 0 0 auto; font-size: 13px; }
+.fold-btn {
+  margin-left: auto; flex: 0 0 auto; border: 1px solid var(--bp-print); background: var(--bp-paper); color: #2b313d;
+  border-radius: 999px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; align-self: center;
+}
+.spread.cols-2.folded { grid-template-columns: minmax(0, 1fr) 44px; }
+.fold-tab {
+  writing-mode: vertical-rl; margin-bottom: 10px; min-height: 260px; border: 1px solid #aab2bf; border-left: 0;
+  border-top: 4px solid #c8102e; background: #e4e7ec; color: #2b313d; font-weight: 700; font-size: 14px; letter-spacing: .5px;
+  cursor: pointer; padding: 12px 0; box-shadow: 0 12px 14px -4px rgba(0, 0, 0, .25);
+}
+.fold-tab:hover { background: #d6dae2; }
+.book-stage.go-fold .spread { animation: foldFade .22s ease-out; }
+@keyframes foldFade { from { opacity: .3; } to { opacity: 1; } }
+@media (max-width: 899px) { .fold-btn { display: none; } }
+@media (prefers-reduced-motion: reduce) { .book-stage .spread { animation: none !important; } }

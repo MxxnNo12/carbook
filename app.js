@@ -15,6 +15,7 @@ const NEAR_DAYS = 30;   // ใกล้ถึงกำหนดเมื่อ�
  * ------------------------------------------------------------------- */
 const COLS = [1, 6, 12, 18, 24, 30, 36];
 const FROM6 = [6, 12, 18, 24, 30, 36];
+const MAX_YEARS = 10; // สมุดแสดงถึงปีที่ 10 (120,000 กม.) เกินนี้ต่อหน้าให้อัตโนมัติ
 
 function mk(id, name, o) {
   o = o || {};
@@ -163,8 +164,10 @@ function errText(e) {
  * ------------------------------------------------------------------- */
 const state = {
   pin: '', cars: [], logs: [], renewals: [], carId: '', tab: 'home',
-  filter: 'all', bookPageIdx: null, bookDir: null, expScope: 'car', expYear: String(new Date().getFullYear())
+  filter: 'all', bookPageIdx: null, bookDir: null, bookYear: 0, bookFold: false, expScope: 'car', expYear: String(new Date().getFullYear())
 };
+
+try { state.bookFold = store.get('carbook.fold') === '1'; } catch (x) { /* ignore */ }
 
 async function api(action, payload) {
   const body = Object.assign({ action: action, pin: state.pin }, payload || {});
@@ -376,10 +379,23 @@ function taskSummary(km) {
   return parts.join(' · ');
 }
 
-function setKms(s) {
-  const k = [];
-  for (let i = s * 7; i < s * 7 + 7; i++) k.push(roundKm(i));
-  return k;
+// ชุดที่ 0 = 1k,6k..36k (ปี 1-3) · ชุดถัดไป = ชุดละ 6 คอลัมน์ (ปี 4-6, 7-9, ...) ตัดตามปีสูงสุด
+function setKms(s, maxYear) {
+  let k;
+  if (s === 0) k = COLS.map(function (c) { return c * 1000; });
+  else { k = []; for (let i = 1; i <= 6; i++) k.push(36000 * s + 6000 * i); }
+  return k.filter(function (km) { return yearOf(km) <= (maxYear || MAX_YEARS); });
+}
+function setYears(s, maxYear) {
+  return [3 * s + 1, 3 * s + 2, 3 * s + 3].filter(function (y) { return y <= (maxYear || MAX_YEARS); });
+}
+function setOfKm(km) { return km <= 36000 ? 0 : Math.ceil((km - 36000) / 36000); }
+// คอลัมน์ที่แสดงจริง (กรองตามปีถ้าเลือกไว้)
+function visKms(d, s) {
+  const all = setKms(s, d.maxYear);
+  if (!state.bookYear) return all;
+  const f = all.filter(function (km) { return yearOf(km) === state.bookYear; });
+  return f.length ? f : all;
 }
 
 function bookData() {
@@ -390,11 +406,12 @@ function bookData() {
     if (l.type === 'round' && Number(l.round) > 0 && !byRound[Number(l.round)]) byRound[Number(l.round)] = l;
   });
   const loggedMax = Math.max.apply(null, [0].concat(Object.keys(byRound).map(Number)));
-  const idxMax = Math.max(idxOfOdo(Number(c.odo) || 0), roundIdx(ri.next), roundIdx(loggedMax || 1000));
-  const sets = Math.floor((idxMax + 1) / 7) + 1;
+  const needKm = Math.max(Number(c.odo) || 0, ri.next, loggedMax);
+  const maxYear = Math.max(MAX_YEARS, yearOf(needKm));
+  const sets = Math.floor((maxYear - 1) / 3) + 1;
   const pages = [{ t: 'info' }];
   for (let s = 0; s < sets; s++) { pages.push({ t: 'record', s: s }); pages.push({ t: 'plan', s: s }); }
-  return { c: c, ri: ri, byRound: byRound, sets: sets, pages: pages, curSet: Math.floor(roundIdx(ri.next) / 7) };
+  return { c: c, ri: ri, byRound: byRound, sets: sets, maxYear: maxYear, pages: pages, curSet: Math.min(sets - 1, setOfKm(ri.next)) };
 }
 
 function bookViews(pages, wide) {
@@ -464,7 +481,7 @@ function pageInfo(d) {
 }
 
 function pageRecord(d, s, no) {
-  const kms = setKms(s);
+  const kms = visKms(d, s);
   const years = [];
   kms.forEach(function (km) {
     const y = yearOf(km);
@@ -491,15 +508,15 @@ function pageRecord(d, s, no) {
     row('1. ปัญหาของรถ', function (l) { return l.symptom || ''; }, 'tall') +
     row('2. รายการอะไหล่สำคัญที่เปลี่ยน', function (l) { return l.parts || changedNames(l); }, 'tall') +
     row('ชื่อช่างผู้ให้บริการ', function (l) { return l.mechanic || ''; });
-  return '<section class="bpage">' + ribbon(d, s) + '<div class="bp-head" data-swipe><b>สมุดตรวจเช็ก</b><span>ระยะ ' + num(kms[0]) + ' – ' + num(kms[6]) + ' กม.</span></div>' +
-    '<div class="bp-scroll"><table class="bk"><thead>' + head1 + head2 + '</thead><tbody>' + body + '</tbody></table></div>' +
+  return '<section class="bpage">' + ribbon(d, s) + '<div class="bp-head" data-swipe><b>สมุดตรวจเช็ก</b><span>ระยะ ' + num(kms[0]) + ' – ' + num(kms[kms.length - 1]) + ' กม.</span></div>' +
+    '<div class="bp-scroll"><table class="bk" style="min-width:' + (170 + kms.length * 105) + 'px"><thead>' + head1 + head2 + '</thead><tbody>' + body + '</tbody></table></div>' +
     '<div class="bp-note"><b>หมายเหตุ :</b> แตะช่องใดก็ได้ในคอลัมน์ เพื่อบันทึกหรือแก้ไขของระยะนั้น คอลัมน์สีแดง = เลยรอบแล้วยังไม่ได้เช็ก</div>' +
     '<div class="bp-no">หน้า ' + no + '</div></section>';
 }
 
-function pagePlan(d, s, no) {
-  const kms = setKms(s);
-  const head1 = '<tr><th class="lab" rowspan="2">รายการ</th><th rowspan="2">ก่อนขี่</th><th colspan="7">ระยะทางที่อ่านได้บนเรือนไมล์ (กม.)</th>' +
+function pagePlan(d, s, no, canFold) {
+  const kms = visKms(d, s);
+  const head1 = '<tr><th class="lab" rowspan="2">รายการ</th><th rowspan="2">ก่อนขี่</th><th colspan="' + kms.length + '">ระยะทางที่อ่านได้บนเรือนไมล์ (กม.)</th>' +
     '<th rowspan="2">ประจำปี</th><th rowspan="2">เปลี่ยนตามเวลา</th></tr>';
   const head2 = '<tr>' + kms.map(function (km) { return kmHead(km, d, true); }).join('') + '</tr>';
   const rows = SCHEDULE.map(function (it) {
@@ -515,17 +532,25 @@ function pagePlan(d, s, no) {
     return '<tr><th class="lab">' + esc(it.name) + '</th><td>' + (it.pre ? '<span class="pl">I</span>' : '') + '</td>' + cells +
       '<td>' + (it.annual ? '<span class="pl">' + it.annual + '</span>' : '') + '</td><td>' + (it.years ? it.years + ' ปี' : '') + '</td></tr>';
   }).join('');
-  return '<section class="bpage">' + ribbon(d, s) + '<div class="bp-head" data-swipe><b>ตารางบำรุงรักษา</b><span>ระยะ ' + num(kms[0]) + ' – ' + num(kms[6]) + ' กม.</span></div>' +
-    '<div class="bp-scroll"><table class="bk plan"><thead>' + head1 + head2 + '</thead><tbody>' + rows + '</tbody></table></div>' +
+  return '<section class="bpage">' + ribbon(d, s) + '<div class="bp-head" data-swipe><b>ตารางบำรุงรักษา</b><span>ระยะ ' + num(kms[0]) + ' – ' + num(kms[kms.length - 1]) + ' กม.</span>' +
+    (canFold ? '<button class="fold-btn" data-act="book-fold" aria-label="พับหน้าขวาเก็บ">พับเก็บ ▶</button>' : '') + '</div>' +
+    '<div class="bp-scroll"><table class="bk plan" style="min-width:' + (360 + kms.length * 62) + 'px"><thead>' + head1 + head2 + '</thead><tbody>' + rows + '</tbody></table></div>' +
     '<div class="bp-note"><b>I</b> : ตรวจเช็ก ทำความสะอาด ปรับตั้ง หล่อลื่น หรือเปลี่ยนใหม่ถ้าจำเป็น &nbsp; <b>C</b> : ทำความสะอาด &nbsp; <b>R</b> : เปลี่ยน<br>' +
-    'ตัวอักษรในวงกลมสีน้ำเงิน = ทำแล้ว · แตะหัวคอลัมน์เพื่อดูว่าที่ระยะนั้นต้องทำอะไร · เกิน 36,000 กม. วนซ้ำตามช่วงเดิม</div>' +
+    'ตัวอักษรในวงกลมสีน้ำเงิน = ทำแล้ว · แตะหัวคอลัมน์เพื่อดูว่าที่ระยะนั้นต้องทำอะไร · ต่อเนื่องถึงปีที่ ' + d.maxYear + ' (' + num(d.maxYear * 12000) + ' กม.) ตารางวนซ้ำตามช่วงเดิมทุก 36,000 กม.</div>' +
     '<div class="bp-no">หน้า ' + no + '</div></section>';
 }
 
-function bookPage(d, p) {
+function bookPage(d, p, canFold) {
   const pg = d.pages[p];
   if (pg.t === 'info') return pageInfo(d);
-  return pg.t === 'record' ? pageRecord(d, pg.s, p + 1) : pagePlan(d, pg.s, p + 1);
+  return pg.t === 'record' ? pageRecord(d, pg.s, p + 1) : pagePlan(d, pg.s, p + 1, canFold);
+}
+function foldTab(d, p) {
+  return '<button class="fold-tab" data-act="book-fold" aria-label="กางหน้าขวา">◀ ตารางบำรุงรักษา</button>';
+}
+function setLabel(s, maxYear) {
+  const y = setYears(s, maxYear);
+  return y.length > 1 ? 'ปี ' + y[0] + '–' + y[y.length - 1] : 'ปี ' + y[0];
 }
 
 function viewBook() {
@@ -535,11 +560,20 @@ function viewBook() {
   const vi = viewIndexOf(views, state.bookPageIdx);
   const cur = views[vi];
   const label = cur.length === 2 ? 'หน้า ' + (cur[0] + 1) + '–' + (cur[1] + 1) : 'หน้า ' + (cur[0] + 1);
-  const chips = '<div class="book-chips">' + d.pages.map(function (pg, i) {
-    const k = pg.t === 'info' ? '' : setKms(pg.s)[0] / 1000 + '-' + setKms(pg.s)[6] / 1000 + 'k';
-    const name = pg.t === 'info' ? 'ข้อมูลรถ' : (pg.t === 'record' ? 'สมุด ' : 'ตาราง ') + k;
-    return '<button class="chip' + (cur.indexOf(i) >= 0 ? ' on' : '') + '" data-act="book-go" data-p="' + i + '">' + name + '</button>';
-  }).join('') + '</div>';
+  const curSetNo = d.pages[cur[0]].t === 'info' ? -1 : d.pages[cur[0]].s;
+  if (curSetNo < 0 || (state.bookYear && setYears(curSetNo, d.maxYear).indexOf(state.bookYear) < 0)) state.bookYear = 0;
+  let chips = '<div class="book-chips"><button class="chip' + (curSetNo < 0 ? ' on' : '') + '" data-act="book-go" data-p="0">ข้อมูลรถ</button>';
+  for (let i = 0; i < d.sets; i++) {
+    chips += '<button class="chip' + (curSetNo === i ? ' on' : '') + '" data-act="book-go" data-p="' + (1 + 2 * i) + '">' + setLabel(i, d.maxYear) + '</button>';
+  }
+  chips += '</div>';
+  if (curSetNo >= 0) {
+    chips += '<div class="book-chips year-chips"><span class="muted">กรองปี</span><button class="chip' + (!state.bookYear ? ' on' : '') + '" data-act="book-year" data-y="0">ทุกปี</button>' +
+      setYears(curSetNo, d.maxYear).map(function (y) {
+        return '<button class="chip' + (state.bookYear === y ? ' on' : '') + '" data-act="book-year" data-y="' + y + '">ปี ' + y + '</button>';
+      }).join('') + '</div>';
+  }
+  const folded = cur.length === 2 && state.bookFold;
   return alertBox(d) +
     '<div class="book-bar" data-swipe><button class="btn small" data-act="book-prev"' + (vi === 0 ? ' disabled' : '') + ' aria-label="หน้าก่อนหน้า">◀</button>' +
     '<div class="bb-t"><b>' + esc(d.c.name) + '</b><br><small>' + label + ' / ' + d.pages.length + '</small></div>' +
@@ -547,7 +581,9 @@ function viewBook() {
     chips +
     '<div class="book-stage' + (state.bookDir ? ' go-' + state.bookDir : '') + '">' +
     '<button class="edge l" data-swipe data-act="book-prev" aria-label="หน้าก่อนหน้า">‹</button>' +
-    '<div class="spread cols-' + cur.length + '">' + cur.map(function (p) { return bookPage(d, p); }).join('') + '</div>' +
+    '<div class="spread cols-' + cur.length + (folded ? ' folded' : '') + '">' + cur.map(function (p, i) {
+      return folded && i === 1 ? foldTab(d, p) : bookPage(d, p, cur.length === 2 && i === 1);
+    }).join('') + '</div>' +
     '<button class="edge r" data-swipe data-act="book-next" aria-label="หน้าถัดไป">›</button></div>';
 }
 
@@ -1003,12 +1039,20 @@ const ACT = {
     openLogForm({ type: 'round', round: km, title: 'เช็กตามระยะ ' + num(km) + ' กม.', items: items });
   },
   filter: function (d) { state.filter = d.f; render(); },
+  'book-fold': function () {
+    state.bookFold = !state.bookFold;
+    store.set('carbook.fold', state.bookFold ? '1' : '0');
+    state.bookDir = 'fold';
+    render();
+  },
+  'book-year': function (d) { state.bookYear = Number(d.y) || 0; render(); },
   'book-prev': function () { bookFlip(-1); },
   'book-next': function () { bookFlip(1); },
   'book-go': function (d) {
     const p = Number(d.p);
     state.bookDir = p > (state.bookPageIdx || 0) ? 'next' : 'prev';
     state.bookPageIdx = p;
+    state.bookYear = 0;
     render();
   },
   'round-info': function (d) { openRoundInfo(Number(d.km)); },
