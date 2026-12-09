@@ -185,7 +185,9 @@ details > summary { cursor: pointer; padding: 6px 0; color: var(--pen); font-wei
 .bpage {
   --bp-paper: #fcfcf9; --bp-print: #454c5a; --bp-line: #aeb6c3; --bp-band: #e4e7ec; --bp-pen: #1f3fb5;
   background: var(--bp-paper); color: var(--bp-print); border: 1px solid #aab2bf; margin-bottom: 10px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .22), inset 6px 0 6px -6px rgba(0, 0, 0, .25);
+  position: relative;
+  box-shadow: 0 1px 0 #fff, 0 2px 0 #cfd5de, 0 3px 0 #fff, 0 4px 0 #cfd5de, 0 5px 0 #fff, 0 6px 0 #cfd5de,
+    0 12px 14px -4px rgba(0, 0, 0, .25), inset 8px 0 8px -8px rgba(0, 0, 0, .3);
 }
 .bp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table.bk { border-collapse: collapse; min-width: 780px; width: 100%; font-size: 13.5px; }
@@ -241,6 +243,54 @@ table.bk { border-collapse: collapse; min-width: 780px; width: 100%; font-size: 
 .toast.show { opacity: 1; }
 .empty { text-align: center; padding: 36px 12px; color: var(--muted); }
 .empty .btn { margin-top: 12px; }
+
+/* ---------- e-book: ตัวอ่านสมุด ---------- */
+#view.wide { max-width: 1240px; }
+.alert-box { background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--pen); padding: 10px 12px; margin-bottom: 10px; }
+.alert-box.lv-soon { border-left-color: var(--warn); }
+.alert-box.lv-over { border-left-color: var(--stamp); }
+.ab-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-weight: 700; margin-bottom: 2px; }
+.ab-i { padding: 8px 0; border-top: 1px dashed var(--line); }
+.ab-i p { margin: 2px 0 8px; font-size: 14px; color: var(--muted); }
+.book-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; touch-action: pan-y; }
+.book-bar .btn { min-width: 48px; }
+.bb-t { flex: 1; text-align: center; line-height: 1.25; }
+.book-chips { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 12px; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.book-chips .chip { flex: 0 0 auto; white-space: nowrap; }
+.book-stage { position: relative; padding: 0 18px 12px; overflow-x: clip; }
+.edge {
+  position: absolute; top: 0; bottom: 12px; width: 18px; z-index: 5; border: 0; padding: 0; background: transparent;
+  color: var(--muted); font-size: 24px; touch-action: pan-y;
+}
+.edge.l { left: 0; }
+.edge.r { right: 0; }
+.spread { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.spread.cols-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.spread.cols-2 .bpage:first-child { box-shadow: inset -14px 0 14px -14px rgba(0, 0, 0, .35), 0 12px 14px -4px rgba(0, 0, 0, .25); }
+.spread.cols-2 .bpage:last-child { border-left: 0; }
+.book-stage.go-next .spread { animation: slideNext .26s ease-out; }
+.book-stage.go-prev .spread { animation: slidePrev .26s ease-out; }
+@keyframes slideNext { from { transform: translateX(34px); opacity: .15; } to { transform: none; opacity: 1; } }
+@keyframes slidePrev { from { transform: translateX(-34px); opacity: .15; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .book-stage .spread { animation: none !important; } }
+.bp-head {
+  display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 8px 10px; background: var(--bp-band);
+  border-bottom: 2px solid var(--bp-print); color: #2b313d; touch-action: pan-y;
+}
+.bp-head span { font-size: 12.5px; opacity: .8; }
+.bp-head { padding-right: 46px; }
+.ribbon { position: absolute; top: -3px; right: 16px; width: 22px; height: 46px; background: #c8102e; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%); z-index: 3; }
+.bk.info th.lab { min-width: 170px; }
+.bk.info td.hw { cursor: default; height: 40px; font-size: 15px; }
+.bk th.km .st { display: block; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.bk th.km.c-done { color: var(--bp-pen); }
+.bk td.c-missed, .bk th.c-missed { background: rgba(200, 16, 46, .10); box-shadow: inset 2px 0 0 #c8102e, inset -2px 0 0 #c8102e; }
+.bk thead th.km.c-missed { background: rgba(200, 16, 46, .24); color: #a80d26; }
+.bk td.c-dueSoon, .bk th.c-dueSoon { background: rgba(255, 170, 0, .20); box-shadow: inset 2px 0 0 #e09600, inset -2px 0 0 #e09600; }
+.bk thead th.km.c-dueSoon { background: rgba(255, 170, 0, .42); color: #6b4000; }
+.bk td.c-dueOk, .bk th.c-dueOk { background: rgba(31, 63, 181, .07); box-shadow: inset 2px 0 0 var(--bp-pen), inset -2px 0 0 var(--bp-pen); }
+.bk thead th.km.c-dueOk { background: rgba(31, 63, 181, .17); color: var(--bp-pen); }
+.grp { font-size: 15px; margin: 12px 0 2px; }
 
 @media (min-width: 720px) {
   .modal { align-items: center; }

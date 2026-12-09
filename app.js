@@ -163,7 +163,7 @@ function errText(e) {
  * ------------------------------------------------------------------- */
 const state = {
   pin: '', cars: [], logs: [], renewals: [], carId: '', tab: 'home',
-  filter: 'all', bookPage: null, bookView: 'record', expScope: 'car', expYear: String(new Date().getFullYear())
+  filter: 'all', bookPageIdx: null, bookDir: null, expScope: 'car', expYear: String(new Date().getFullYear())
 };
 
 async function api(action, payload) {
@@ -242,7 +242,11 @@ function nextRoundInfo() {
     const m = it.marks[colOf(next)];
     if (m) tasks[m].push(it.name);
   });
-  return { last: last, next: next, rem: rem, status: rem < 0 ? 'over' : rem <= NEAR_KM ? 'soon' : 'ok', tasks: tasks };
+  const missed = [];
+  if (last) {
+    for (let r = nextRoundAfter(last); r < odo && missed.length < 20; r = nextRoundAfter(r)) missed.push(r);
+  }
+  return { last: last, next: next, rem: rem, odo: odo, missed: missed, status: rem < 0 ? 'over' : rem <= NEAR_KM ? 'soon' : 'ok', tasks: tasks };
 }
 
 function renewStatus(kind) {
@@ -297,6 +301,7 @@ function viewHome() {
     '<div class="card"><div class="card-h"><h3>เช็กระยะครั้งถัดไป</h3>' + badge(nr.status) + '</div>' +
     '<div><b>' + num(nr.next) + ' กม.</b> ' + (nr.rem < 0 ? '<span class="muted">(เลยมา ' + num(-nr.rem) + ' กม.)</span>' : '<span class="muted">(อีก ' + num(nr.rem) + ' กม.)</span>') + '</div>' +
     (nr.last ? '' : '<p class="muted" style="margin:4px 0 0;font-size:14px">ยังไม่เคยบันทึกเช็กตามระยะ ระบบคำนวณจากเลขไมล์ปัจจุบัน</p>') +
+    (nr.missed.length ? '<p style="margin:4px 0 0;font-size:14px;color:var(--stamp)">ยังไม่ได้บันทึกรอบ ' + nr.missed.slice(0, 4).map(function (k) { return num(k); }).join(', ') + ' กม.</p>' : '') +
     '<details><summary>ดูรายการที่ต้องทำ</summary><ul class="tasklist">' + taskHtml + '</ul>' +
     '<button class="btn small" data-act="round" data-km="' + nr.next + '">บันทึกเช็กระยะนี้</button></details></div>' +
 
@@ -343,32 +348,125 @@ function changedNames(l) {
     .map(function (k) { return ITEM[k].name; }).join(', ');
 }
 
+function withCar(id, fn) {
+  const prev = state.carId;
+  state.carId = id;
+  try { return fn(); } finally { state.carId = prev; }
+}
+
+function isWide() {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 900px)').matches;
+}
+
+function taskLines(km) {
+  const t = { R: [], C: [], I: [] };
+  SCHEDULE.forEach(function (it) {
+    const m = it.marks[colOf(km)];
+    if (m) t[m].push(it);
+  });
+  return t;
+}
+
+function taskSummary(km) {
+  const t = taskLines(km);
+  const parts = [];
+  if (t.R.length) parts.push('เปลี่ยน: ' + t.R.map(function (x) { return x.name; }).join(', '));
+  if (t.C.length) parts.push('ทำความสะอาด: ' + t.C.map(function (x) { return x.name; }).join(', '));
+  if (t.I.length) parts.push('ตรวจ ' + t.I.length + ' รายการ');
+  return parts.join(' · ');
+}
+
+function setKms(s) {
+  const k = [];
+  for (let i = s * 7; i < s * 7 + 7; i++) k.push(roundKm(i));
+  return k;
+}
+
 function bookData() {
   const c = curCar();
-  const odo = Number(c.odo) || 0;
-  if (state.bookPage == null) state.bookPage = Math.floor(idxOfOdo(odo) / 7);
-  const page = Math.max(0, state.bookPage);
-  const kms = [];
-  for (let i = page * 7; i < page * 7 + 7; i++) kms.push(roundKm(i));
+  const ri = nextRoundInfo();
   const byRound = {};
   carLogs().forEach(function (l) {
     if (l.type === 'round' && Number(l.round) > 0 && !byRound[Number(l.round)]) byRound[Number(l.round)] = l;
   });
-  return { page: page, kms: kms, byRound: byRound };
+  const loggedMax = Math.max.apply(null, [0].concat(Object.keys(byRound).map(Number)));
+  const idxMax = Math.max(idxOfOdo(Number(c.odo) || 0), roundIdx(ri.next), roundIdx(loggedMax || 1000));
+  const sets = Math.floor((idxMax + 1) / 7) + 1;
+  const pages = [{ t: 'info' }];
+  for (let s = 0; s < sets; s++) { pages.push({ t: 'record', s: s }); pages.push({ t: 'plan', s: s }); }
+  return { c: c, ri: ri, byRound: byRound, sets: sets, pages: pages, curSet: Math.floor(roundIdx(ri.next) / 7) };
 }
 
-function bookTop(page) {
-  const c = curCar();
-  return '<div class="seg">' + [['record', 'สมุดตรวจเช็ก'], ['plan', 'ตารางบำรุงรักษา']].map(function (v) {
-    return '<button class="' + (state.bookView === v[0] ? 'on' : '') + '" data-act="book-view" data-v="' + v[0] + '">' + v[1] + '</button>';
-  }).join('') + '</div>' +
-    '<div class="book-nav"><button class="btn small" data-act="book-prev"' + (page <= 0 ? ' disabled' : '') + '>◀ ก่อนหน้า</button>' +
-    '<b>' + esc(c.name) + '</b><button class="btn small" data-act="book-next">ถัดไป ▶</button></div>';
+function bookViews(pages, wide) {
+  if (!wide) return pages.map(function (_, i) { return [i]; });
+  const v = [[0]];
+  for (let i = 1; i < pages.length; i += 2) v.push(pages[i + 1] ? [i, i + 1] : [i]);
+  return v;
+}
+function viewIndexOf(views, p) {
+  for (let i = 0; i < views.length; i++) if (views[i].indexOf(p) >= 0) return i;
+  return 0;
 }
 
-function bookRecord(d) {
+function colState(km, d) {
+  if (d.byRound[km]) return 'done';
+  if (d.ri.missed.indexOf(km) >= 0) return 'missed';
+  if (km === d.ri.next) return d.ri.status === 'soon' ? 'dueSoon' : 'dueOk';
+  return 'plain';
+}
+function stLabel(km, d, st) {
+  if (st === 'done') return '✓ ทำแล้ว';
+  if (st === 'missed') return 'ยังไม่ได้เช็ก';
+  if (st === 'dueSoon' || st === 'dueOk') return d.ri.rem <= 0 ? 'ถึงรอบแล้ว' : 'อีก ' + num(d.ri.rem) + ' กม.';
+  return '';
+}
+function kmHead(km, d, plan) {
+  const st = colState(km, d);
+  const lbl = stLabel(km, d, st);
+  return '<th class="km c-' + st + '" data-act="' + (plan ? 'round-info' : 'round') + '" data-km="' + km + '">' + num(km) + (plan ? '' : ' กม.') +
+    (lbl ? '<span class="st">' + lbl + '</span>' : '') + '</th>';
+}
+
+function alertBox(d) {
+  const ri = d.ri;
+  const lv = ri.missed.length ? 'over' : ri.status;
+  let items = '';
+  ri.missed.slice(0, 3).forEach(function (km) {
+    items += '<div class="ab-i"><b>เลยรอบ ' + num(km) + ' กม. ยังไม่ได้เช็ก</b><p>' + esc(taskSummary(km)) + '</p>' +
+      '<button class="btn small primary" data-act="round-info" data-km="' + km + '">ดูรายการ / บันทึก</button></div>';
+  });
+  if (ri.missed.indexOf(ri.next) < 0) {
+    items += '<div class="ab-i"><b>รอบถัดไป ' + num(ri.next) + ' กม. (' + (ri.rem <= 0 ? 'ถึงรอบแล้ว' : 'อีก ' + num(ri.rem) + ' กม.') + ')</b><p>' +
+      esc(taskSummary(ri.next)) + '</p><button class="btn small" data-act="round-info" data-km="' + ri.next + '">ดูรายการ / บันทึก</button></div>';
+  }
+  return '<div class="alert-box lv-' + lv + '"><div class="ab-h"><span>ถึงกิโลนี้ ต้องเช็กอะไร</span><span class="muted" style="font-weight:400">ตอนนี้ ' + num(d.c.odo) + ' กม.</span></div>' + items + '</div>';
+}
+
+function ribbon(d, s) { return s === d.curSet ? '<div class="ribbon" title="รอบปัจจุบัน"></div>' : ''; }
+
+function pageInfo(d) {
+  const c = d.c;
+  const oilLast = carLogs().find(function (l) { return l.items && l.items.oil === 'R'; });
+  const rows = [
+    ['ชื่อรถ / รุ่น', [c.name, c.model].filter(Boolean).join(' · ')],
+    ['ทะเบียน', c.plate || ''],
+    ['เลขไมล์ปัจจุบัน (กม.)', num(c.odo)],
+    ['เช็กระยะครั้งถัดไป', num(d.ri.next) + ' กม.'],
+    ['เปลี่ยนน้ำมันเครื่องครั้งล่าสุด', oilLast ? fmtD(oilLast.date) + ' ที่ ' + num(oilLast.odo) + ' กม.' : '']
+  ].concat(KINDS.map(function (k) {
+    const s = renewStatus(k.id);
+    return [k.name + ' หมดอายุ', s.latest ? fmtD(s.latest.expiry) + (s.days < 0 ? ' (เลยกำหนด)' : ' (อีก ' + num(s.days) + ' วัน)') : ''];
+  })).concat([['หมายเหตุ', c.note || '']]);
+  return '<section class="bpage"><div class="bp-head" data-swipe><b>ข้อมูลรถและกำหนดสำคัญ</b><span>สมุดบันทึกการดูแลรถ</span></div>' +
+    '<div class="bp-scroll"><table class="bk info"><tbody>' + rows.map(function (r) {
+      return '<tr><th class="lab">' + esc(r[0]) + '</th><td class="hw"><span class="pen">' + esc(r[1]) + '</span></td></tr>';
+    }).join('') + '</tbody></table></div><div class="bp-no">หน้า 1</div></section>';
+}
+
+function pageRecord(d, s, no) {
+  const kms = setKms(s);
   const years = [];
-  d.kms.forEach(function (km) {
+  kms.forEach(function (km) {
     const y = yearOf(km);
     const last = years[years.length - 1];
     if (last && last.y === y) last.n++; else years.push({ y: y, n: 1 });
@@ -376,14 +474,12 @@ function bookRecord(d) {
   const head1 = '<tr><th class="lab">รายการตรวจเช็กรถตามกำหนด</th>' + years.map(function (g) {
     return '<th colspan="' + g.n + '">ปีที่ ' + g.y + '</th>';
   }).join('') + '</tr>';
-  const head2 = '<tr><th class="lab">ระยะการบำรุงรักษา</th>' + d.kms.map(function (km) {
-    return '<th class="km' + (d.byRound[km] ? ' has' : '') + '" data-act="round" data-km="' + km + '">' + num(km) + ' กม.</th>';
-  }).join('') + '</tr>';
+  const head2 = '<tr><th class="lab">ระยะการบำรุงรักษา</th>' + kms.map(function (km) { return kmHead(km, d, false); }).join('') + '</tr>';
   function row(label, fn, cls) {
-    return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><th class="lab">' + label + '</th>' + d.kms.map(function (km) {
+    return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><th class="lab">' + label + '</th>' + kms.map(function (km) {
       const lg = d.byRound[km];
       const v = lg ? fn(lg) : '';
-      return '<td class="hw" data-act="round" data-km="' + km + '">' + (v ? '<span class="pen">' + esc(v) + '</span>' : '') + '</td>';
+      return '<td class="hw c-' + colState(km, d) + '" data-act="round" data-km="' + km + '">' + (v ? '<span class="pen">' + esc(v) + '</span>' : '') + '</td>';
     }).join('') + '</tr>';
   }
   const body =
@@ -395,38 +491,142 @@ function bookRecord(d) {
     row('1. ปัญหาของรถ', function (l) { return l.symptom || ''; }, 'tall') +
     row('2. รายการอะไหล่สำคัญที่เปลี่ยน', function (l) { return l.parts || changedNames(l); }, 'tall') +
     row('ชื่อช่างผู้ให้บริการ', function (l) { return l.mechanic || ''; });
-  return '<div class="bpage"><div class="bp-scroll"><table class="bk"><thead>' + head1 + head2 + '</thead><tbody>' + body + '</tbody></table></div>' +
-    '<div class="bp-note"><b>หมายเหตุ :</b> รายการตรวจเช็กของแต่ละช่วงระยะทางให้ดูที่ตารางบำรุงรักษา แตะช่องใดก็ได้ในคอลัมน์ เพื่อบันทึกหรือแก้ไขของระยะนั้น</div>' +
-    '<div class="bp-no">หน้า ' + (d.page + 1) + '</div></div>';
+  return '<section class="bpage">' + ribbon(d, s) + '<div class="bp-head" data-swipe><b>สมุดตรวจเช็ก</b><span>ระยะ ' + num(kms[0]) + ' – ' + num(kms[6]) + ' กม.</span></div>' +
+    '<div class="bp-scroll"><table class="bk"><thead>' + head1 + head2 + '</thead><tbody>' + body + '</tbody></table></div>' +
+    '<div class="bp-note"><b>หมายเหตุ :</b> แตะช่องใดก็ได้ในคอลัมน์ เพื่อบันทึกหรือแก้ไขของระยะนั้น คอลัมน์สีแดง = เลยรอบแล้วยังไม่ได้เช็ก</div>' +
+    '<div class="bp-no">หน้า ' + no + '</div></section>';
 }
 
-function bookPlan(d) {
+function pagePlan(d, s, no) {
+  const kms = setKms(s);
   const head1 = '<tr><th class="lab" rowspan="2">รายการ</th><th rowspan="2">ก่อนขี่</th><th colspan="7">ระยะทางที่อ่านได้บนเรือนไมล์ (กม.)</th>' +
     '<th rowspan="2">ประจำปี</th><th rowspan="2">เปลี่ยนตามเวลา</th></tr>';
-  const head2 = '<tr>' + d.kms.map(function (km) {
-    return '<th class="km' + (d.byRound[km] ? ' has' : '') + '" data-act="round" data-km="' + km + '">' + num(km) + '</th>';
-  }).join('') + '</tr>';
+  const head2 = '<tr>' + kms.map(function (km) { return kmHead(km, d, true); }).join('') + '</tr>';
   const rows = SCHEDULE.map(function (it) {
-    const cells = d.kms.map(function (km) {
+    const cells = kms.map(function (km) {
       const m = it.marks[colOf(km)];
       const lg = d.byRound[km];
       const done = lg && lg.items ? lg.items[it.id] : '';
-      if (done) return '<td><span class="ring">' + done + '</span></td>';
-      if (m) return '<td><span class="pl' + (lg ? ' skip' : '') + '">' + m + '</span></td>';
-      return '<td></td>';
+      const cls = ' class="c-' + colState(km, d) + '"';
+      if (done) return '<td' + cls + '><span class="ring">' + done + '</span></td>';
+      if (m) return '<td' + cls + '><span class="pl' + (lg ? ' skip' : '') + '">' + m + '</span></td>';
+      return '<td' + cls + '></td>';
     }).join('');
     return '<tr><th class="lab">' + esc(it.name) + '</th><td>' + (it.pre ? '<span class="pl">I</span>' : '') + '</td>' + cells +
       '<td>' + (it.annual ? '<span class="pl">' + it.annual + '</span>' : '') + '</td><td>' + (it.years ? it.years + ' ปี' : '') + '</td></tr>';
   }).join('');
-  return '<div class="bpage"><div class="bp-scroll"><table class="bk plan"><thead>' + head1 + head2 + '</thead><tbody>' + rows + '</tbody></table></div>' +
+  return '<section class="bpage">' + ribbon(d, s) + '<div class="bp-head" data-swipe><b>ตารางบำรุงรักษา</b><span>ระยะ ' + num(kms[0]) + ' – ' + num(kms[6]) + ' กม.</span></div>' +
+    '<div class="bp-scroll"><table class="bk plan"><thead>' + head1 + head2 + '</thead><tbody>' + rows + '</tbody></table></div>' +
     '<div class="bp-note"><b>I</b> : ตรวจเช็ก ทำความสะอาด ปรับตั้ง หล่อลื่น หรือเปลี่ยนใหม่ถ้าจำเป็น &nbsp; <b>C</b> : ทำความสะอาด &nbsp; <b>R</b> : เปลี่ยน<br>' +
-    'ตัวอักษรในวงกลมสีน้ำเงิน = ทำแล้ว · เกิน 36,000 กม. วนซ้ำตามช่วงเดิม · ตารางของรถแต่ละรุ่นอาจแตกต่างกัน ให้ดูในคู่มือผู้ใช้</div>' +
-    '<div class="bp-no">หน้า ' + (d.page + 1) + '</div></div>';
+    'ตัวอักษรในวงกลมสีน้ำเงิน = ทำแล้ว · แตะหัวคอลัมน์เพื่อดูว่าที่ระยะนั้นต้องทำอะไร · เกิน 36,000 กม. วนซ้ำตามช่วงเดิม</div>' +
+    '<div class="bp-no">หน้า ' + no + '</div></section>';
+}
+
+function bookPage(d, p) {
+  const pg = d.pages[p];
+  if (pg.t === 'info') return pageInfo(d);
+  return pg.t === 'record' ? pageRecord(d, pg.s, p + 1) : pagePlan(d, pg.s, p + 1);
 }
 
 function viewBook() {
   const d = bookData();
-  return bookTop(d.page) + (state.bookView === 'plan' ? bookPlan(d) : bookRecord(d));
+  const views = bookViews(d.pages, isWide());
+  if (state.bookPageIdx == null || state.bookPageIdx >= d.pages.length) state.bookPageIdx = 1 + 2 * d.curSet;
+  const vi = viewIndexOf(views, state.bookPageIdx);
+  const cur = views[vi];
+  const label = cur.length === 2 ? 'หน้า ' + (cur[0] + 1) + '–' + (cur[1] + 1) : 'หน้า ' + (cur[0] + 1);
+  const chips = '<div class="book-chips">' + d.pages.map(function (pg, i) {
+    const k = pg.t === 'info' ? '' : setKms(pg.s)[0] / 1000 + '-' + setKms(pg.s)[6] / 1000 + 'k';
+    const name = pg.t === 'info' ? 'ข้อมูลรถ' : (pg.t === 'record' ? 'สมุด ' : 'ตาราง ') + k;
+    return '<button class="chip' + (cur.indexOf(i) >= 0 ? ' on' : '') + '" data-act="book-go" data-p="' + i + '">' + name + '</button>';
+  }).join('') + '</div>';
+  return alertBox(d) +
+    '<div class="book-bar" data-swipe><button class="btn small" data-act="book-prev"' + (vi === 0 ? ' disabled' : '') + ' aria-label="หน้าก่อนหน้า">◀</button>' +
+    '<div class="bb-t"><b>' + esc(d.c.name) + '</b><br><small>' + label + ' / ' + d.pages.length + '</small></div>' +
+    '<button class="btn small" data-act="book-next"' + (vi === views.length - 1 ? ' disabled' : '') + ' aria-label="หน้าถัดไป">▶</button></div>' +
+    chips +
+    '<div class="book-stage' + (state.bookDir ? ' go-' + state.bookDir : '') + '">' +
+    '<button class="edge l" data-swipe data-act="book-prev" aria-label="หน้าก่อนหน้า">‹</button>' +
+    '<div class="spread cols-' + cur.length + '">' + cur.map(function (p) { return bookPage(d, p); }).join('') + '</div>' +
+    '<button class="edge r" data-swipe data-act="book-next" aria-label="หน้าถัดไป">›</button></div>';
+}
+
+function bookFlip(dir) {
+  if (state.tab !== 'book' || !curCar()) return;
+  const d = bookData();
+  const views = bookViews(d.pages, isWide());
+  if (state.bookPageIdx == null) state.bookPageIdx = 1 + 2 * d.curSet;
+  const vi = viewIndexOf(views, state.bookPageIdx);
+  const ni = Math.max(0, Math.min(views.length - 1, vi + dir));
+  if (ni === vi) return;
+  state.bookPageIdx = views[ni][0];
+  state.bookDir = dir > 0 ? 'next' : 'prev';
+  render();
+}
+
+function openRoundInfo(km) {
+  const d = bookData();
+  const st = colState(km, d);
+  const lg = d.byRound[km];
+  const odo = Number(d.c.odo) || 0;
+  const t = taskLines(km);
+  const group = function (k, label) {
+    if (!t[k].length) return '';
+    return '<h3 class="grp">' + label + '</h3><ul class="tasklist">' + t[k].map(function (it) {
+      return '<li>' + esc(it.name) + (it.note ? ' <small>(' + esc(it.note) + ')</small>' : '') + '</li>';
+    }).join('') + '</ul>';
+  };
+  let status;
+  if (st === 'done') status = '<span class="badge b-ok">ทำแล้ว</span> ' + fmtD(lg.date) + ' ที่ ' + num(lg.odo) + ' กม.';
+  else if (st === 'missed') status = '<span class="badge b-over">ยังไม่ได้เช็ก</span> เลยรอบนี้มาแล้ว ' + num(odo - km) + ' กม.';
+  else if (st === 'dueSoon' || st === 'dueOk') status = badge(st === 'dueSoon' ? 'soon' : 'ok') + ' ' + (d.ri.rem <= 0 ? 'ถึงรอบแล้ว' : 'อีก ' + num(d.ri.rem) + ' กม.');
+  else status = km > odo ? 'ยังไม่ถึงรอบ (อีก ' + num(km - odo) + ' กม.)' : 'ไม่มีบันทึกของรอบนี้';
+  openModal('ที่ ' + num(km) + ' กม. ต้องทำอะไร',
+    '<p style="margin-top:0">' + status + '</p>' + group('R', 'เปลี่ยน') + group('C', 'ทำความสะอาด') + group('I', 'ตรวจ / ปรับ / หล่อลื่น') +
+    '<button class="btn primary" data-act="round" data-km="' + km + '" style="width:100%;margin-top:10px">' + (lg ? 'แก้ไขบันทึกรอบนี้' : 'บันทึกรอบนี้') + '</button>');
+}
+
+/* ---------------------------------------------------------------------
+ * แจ้งเตือนตอนเปิดแอป
+ * ------------------------------------------------------------------- */
+function carAlerts(id) {
+  return withCar(id, function () {
+    const out = [];
+    const ri = nextRoundInfo();
+    ri.missed.slice(0, 3).forEach(function (km) {
+      out.push({ lv: 'over', t: 'เลยรอบ ' + num(km) + ' กม. ยังไม่ได้เช็ก', d: taskSummary(km) });
+    });
+    if (ri.missed.indexOf(ri.next) < 0 && ri.status !== 'ok') {
+      out.push({ lv: 'soon', t: (ri.rem <= 0 ? 'ถึงรอบ ' : 'ใกล้ถึงรอบ ') + num(ri.next) + ' กม.' + (ri.rem > 0 ? ' (อีก ' + num(ri.rem) + ' กม.)' : ''), d: taskSummary(ri.next) });
+    }
+    REMIND_IDS.forEach(function (rid) {
+      const r = reminderInfo(ITEM[rid]);
+      if (r.status === 'over' || r.status === 'soon') {
+        out.push({ lv: r.status, t: r.item.name + (r.status === 'over' ? ' เลยกำหนด' : ' ใกล้ถึงกำหนด'), d: r.lines.slice(1).join(' · ') });
+      }
+    });
+    KINDS.forEach(function (k) {
+      const s = renewStatus(k.id);
+      if (s.status === 'over' || s.status === 'soon') {
+        out.push({ lv: s.status, t: k.name + (s.status === 'over' ? ' หมดอายุแล้ว' : ' ใกล้หมดอายุ'), d: 'หมด ' + fmtD(s.latest.expiry) });
+      }
+    });
+    return out;
+  });
+}
+
+function showDueAlert() {
+  if (store.get('carbook.mute') === todayStr()) return;
+  const groups = state.cars.map(function (c) { return { c: c, items: carAlerts(c.id) }; })
+    .filter(function (g) { return g.items.length; });
+  if (!groups.length) return;
+  const html = groups.map(function (g) {
+    return '<div class="card"><div class="card-h"><h3>' + esc(g.c.name) + '</h3><button class="btn small" data-act="alert-go" data-car="' + esc(g.c.id) + '">ดูในสมุด</button></div>' +
+      g.items.map(function (a) {
+        return '<div class="rem"><div class="rem-h"><span>' + esc(a.t) + '</span>' + badge(a.lv) + '</div>' + (a.d ? '<p>' + esc(a.d) + '</p>' : '') + '</div>';
+      }).join('') + '</div>';
+  }).join('') + '<div class="row"><button class="btn" data-act="alert-mute">ไม่ต้องเตือนอีกวันนี้</button><button class="btn primary" data-act="close">รับทราบ</button></div>';
+  openModal('แจ้งเตือนรถ', html);
 }
 
 function expenseRows() {
@@ -500,6 +700,8 @@ function render() {
   $$('.tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === state.tab); });
   const c = curCar();
   $('#view').innerHTML = c ? VIEWS[state.tab]() : emptyView();
+  $('#view').classList.toggle('wide', state.tab === 'book' && isWide());
+  state.bookDir = null;
   $('.fab').classList.toggle('hidden', !c);
 }
 
@@ -801,9 +1003,25 @@ const ACT = {
     openLogForm({ type: 'round', round: km, title: 'เช็กตามระยะ ' + num(km) + ' กม.', items: items });
   },
   filter: function (d) { state.filter = d.f; render(); },
-  'book-view': function (d) { state.bookView = d.v; render(); },
-  'book-prev': function () { state.bookPage = Math.max(0, (state.bookPage || 0) - 1); render(); },
-  'book-next': function () { state.bookPage = (state.bookPage || 0) + 1; render(); },
+  'book-prev': function () { bookFlip(-1); },
+  'book-next': function () { bookFlip(1); },
+  'book-go': function (d) {
+    const p = Number(d.p);
+    state.bookDir = p > (state.bookPageIdx || 0) ? 'next' : 'prev';
+    state.bookPageIdx = p;
+    render();
+  },
+  'round-info': function (d) { openRoundInfo(Number(d.km)); },
+  'alert-go': function (d) {
+    state.carId = d.car;
+    store.set('carbook.car', state.carId);
+    state.tab = 'book';
+    state.bookPageIdx = null;
+    closeModal();
+    render();
+    window.scrollTo(0, 0);
+  },
+  'alert-mute': function () { store.set('carbook.mute', todayStr()); closeModal(); toast('จะเตือนอีกครั้งพรุ่งนี้'); },
   odo: openOdoForm,
   'add-car': function () { openCarForm(); },
   'edit-car': function (d) { openCarForm(state.cars.find(function (c) { return c.id === d.id; })); },
@@ -850,7 +1068,7 @@ document.addEventListener('change', function (e) {
   if (!t) return;
   if (t.dataset.change === 'car') {
     state.carId = t.value;
-    state.bookPage = null;
+    state.bookPageIdx = null;
     store.set('carbook.car', state.carId);
   } else if (t.dataset.change === 'exp-year') {
     state.expYear = t.value;
@@ -863,6 +1081,37 @@ document.addEventListener('change', function (e) {
 /* ---------------------------------------------------------------------
  * เข้าสู่ระบบ
  * ------------------------------------------------------------------- */
+/* ---------------------------------------------------------------------
+ * พลิกหน้าสมุด: ปัด / ลูกศรคีย์บอร์ด / ปรับตามขนาดจอ
+ * ------------------------------------------------------------------- */
+let swipeStart = null;
+document.addEventListener('touchstart', function (e) {
+  if (!e.target.closest('[data-swipe]') || e.touches.length !== 1) { swipeStart = null; return; }
+  swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+document.addEventListener('touchend', function (e) {
+  if (!swipeStart) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - swipeStart.x;
+  const dy = t.clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) > 50 && Math.abs(dy) < 60) bookFlip(dx < 0 ? 1 : -1);
+}, { passive: true });
+document.addEventListener('keydown', function (e) {
+  if (state.tab !== 'book' || !$('#modal').classList.contains('hidden')) return;
+  if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowRight') bookFlip(1);
+  else if (e.key === 'ArrowLeft') bookFlip(-1);
+});
+let wasWide = isWide();
+window.addEventListener('resize', function () {
+  const w = isWide();
+  if (w !== wasWide) {
+    wasWide = w;
+    if (state.tab === 'book' && curCar()) render();
+  }
+});
+
 async function enter(pin, remember) {
   state.pin = pin;
   await loadAll();
@@ -870,7 +1119,7 @@ async function enter(pin, remember) {
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   render();
-  if (!state.cars.length) openCarForm();
+  if (!state.cars.length) openCarForm(); else showDueAlert();
 }
 
 function initApp() {
